@@ -1,0 +1,32 @@
+BLOCO 1
+
+Natal
+
+Mossoró
+
+Caicó
+
+BLOCO 2
+
+Parnamirim
+
+Pau dos Ferros
+
+Currais Novos
+
+BLOCO 3
+
+Assú
+
+Santa Cruz
+
+João Câmara
+
+BLOCO 4
+
+Apodi
+
+Nova Cruz
+
+Macau
+

@@ -1,0 +1,8 @@
+{
+  "name": "Boletim TempoRN",
+  "description": "Painel editorial para consulta da previsão do tempo de amanhã no Climatempo (RN) com fallback Open-Meteo e endpoints JSON/TXT para integração via bridge Lua no DaVinci Resolve.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

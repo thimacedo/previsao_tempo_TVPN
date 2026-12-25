@@ -1,0 +1,257 @@
+LEIA-ME — SISTEMA DE PREVISÃO DO TEMPO PARA O JORNAL
+Versão da documentação: 29/10/2026
+
+1. CONTEXTO E FINALIDADE
+
+O sistema prepara hoje a previsão do tempo para o jornal de amanhã.
+As cidades utilizadas são, via de regra, do Rio Grande do Norte (RN).
+O resultado serve de apoio à produção audiovisual e pode ser lido pelo
+script resolve_previsao.py para preencher a timeline do DaVinci Resolve.
+
+A previsão deve corresponder sempre ao dia seguinte à execução, no horário
+local do RN (UTC-3). Não é a previsão do dia em que o script é executado.
+Execute novamente no dia da produção; um previsao.txt antigo não se atualiza
+sozinho.
+
+2. REGRAS EDITORIAIS E DE CONFIABILIDADE
+
+- A fonte principal é o Climatempo.
+- A Open-Meteo é uma fonte alternativa, usada quando o programa não consegue
+  obter uma previsão válida do Climatempo para a cidade e data solicitadas.
+- Falta de informação não autoriza criar, estimar ou copiar dados de outra
+  cidade. O sistema deve sinalizar a pendência para revisão.
+- O padrão visual do jornal possui somente Ensolarado e Nublado.
+- Por convenção editorial, chuva e nevoeiro entram em Nublado. Essa categoria
+  não significa necessariamente ausência de chuva.
+- Informação ausente ou condição não reconhecida não vira Nublado por padrão.
+- Previsões são informações das fontes consultadas, sujeitas a mudanças.
+  Validar a leitura não garante que a previsão meteorológica se concretize.
+
+3. FONTES E LIMITES DO FALLBACK
+
+CLIMATEMPO
+O programa consulta a página de amanhã usando o ID cadastrado da cidade.
+Valida o nome, a UF RN e o dia/mês apresentados na página, além da coerência
+das temperaturas. A página é obtida por raspagem de HTML; mudanças no site
+podem impedir a leitura.
+
+Se as temperaturas forem válidas, mas faltar um panorama reconhecido,
+o programa preserva as temperaturas e escreve um aviso de ERRO no panorama.
+Não usa a API apenas para completar essa informação parcial.
+
+OPEN-METEO
+Se a busca ou a extração da previsão do Climatempo falhar, o programa tenta
+a Open-Meteo. Isso pode ocorrer por indisponibilidade de rede, falta de ID,
+página inválida, data divergente ou impossibilidade de extrair temperaturas.
+Uma falha de extração não prova que a previsão está ausente no site.
+
+Na API, exige nome normalizado correspondente, estado Rio Grande do Norte
+e país BR. Solicita a data de amanhã e confere essa data na resposta.
+Rejeita valores ausentes, não numéricos, não finitos ou incoerentes.
+As temperaturas da API são arredondadas para graus inteiros.
+
+IMPORTANTE SOBRE A REGRA DE AUSÊNCIA TOTAL
+A versão atual distingue ausência de panorama com temperaturas válidas de
+falha em obter uma previsão válida. Não comprova ausência absoluta de dados
+no Climatempo: uma alteração de layout também pode levar ao fallback.
+Se houver dúvida, conferir manualmente a página antes da publicação.
+
+4. ARQUIVOS
+
+clima_simples.py
+Programa principal. Consulta as fontes e gera o arquivo de saída.
+
+climatempo_ids.json
+Cache de nomes normalizados e IDs do Climatempo. O pacote contém 169 nomes,
+incluindo Japi, ID 6306. Esse número é de nomes cadastrados; não é uma
+certificação de cobertura de todos os municípios do RN.
+
+cidades.txt
+Lista de produção, com cidades na ordem desejada e títulos de blocos.
+
+executar_clima.bat
+Facilita a execução no Windows. Usa a pasta em que o próprio BAT está salvo.
+Se não houver cache, tenta iniciar o mapeamento antes da consulta diária.
+
+previsao.txt
+Resultado da execução. É gerado novamente pelo programa e deve ser conferido
+antes de ser usado na edição. Não foi incluído um resultado antigo no pacote.
+
+resolve_previsao.py
+Integração opcional com o DaVinci Resolve. Foi fornecido separadamente e não
+é substituído pelo pacote atualizado. Necessita configurar o caminho do TXT,
+as trilhas e os slots da timeline. Na versão originalmente enviada,
+DRY_RUN=True apenas simula; aplicar mudanças exige configuração consciente.
+
+5. INSTALAÇÃO NO WINDOWS
+
+1. Interrompa qualquer execução anterior do programa.
+2. Faça backup dos arquivos atuais, incluindo o cache.
+3. Extraia Clima_Jornal_Atualizado.zip em C:\Users\Public\Thiago.
+4. Preserve sua versão de cidades.txt caso tenha uma lista personalizada.
+5. Mantenha clima_simples.py e climatempo_ids.json na mesma pasta.
+6. Use Python 3 e conexão com a internet. O programa principal utiliza
+   bibliotecas padrão do Python; não exige instalação de pacotes via pip.
+
+O cache é procurado ao lado do script, não necessariamente na pasta atual
+do terminal. Entrada e saída relativas usam a pasta atual do terminal;
+o BAT ajusta essa pasta automaticamente.
+
+6. COMO EXECUTAR
+
+No PowerShell:
+
+    cd C:\Users\Public\Thiago
+    python clima_simples.py cidades.txt
+
+Para escolher outro nome de saída:
+
+    python clima_simples.py cidades.txt previsao_amanha.txt
+
+Também é possível abrir executar_clima.bat.
+
+Opções disponíveis:
+
+    --sem-busca
+    Não explora páginas para descobrir IDs ausentes. Ainda consulta o
+    Climatempo para cidades cadastradas; nomes sem ID podem cair na API.
+
+    --sem-repetir
+    Desativa a segunda tentativa das cidades que tiveram falha ou fallback.
+
+    --salvar-html PASTA
+    Salva o HTML obtido para diagnóstico. Não corrige o layout do site.
+
+    --mapear-rn
+    Explora links de cidades a partir dos IDs conhecidos e atualiza o cache.
+    Não garante cobertura completa. IDs já marcados como explorados não são
+    automaticamente revisitados; executar novamente pode não descobrir nada.
+
+O modo --so-api não é disponibilizado na linha de comando desta versão,
+para preservar a prioridade do Climatempo.
+
+7. FORMATO DA LISTA DE CIDADES
+
+Exemplo:
+
+    Bloco 1
+
+    * Natal
+    * Riacho de Santana
+    * Pedra Grande
+
+    Bloco 2
+
+    * Mossoró
+    * Currais Novos
+    * São José do Campestre
+
+Use um marcador antes de cada cidade: asterisco, hífen ou bolinha.
+Linhas sem marcador são preservadas como títulos ou texto; não são
+consultadas como cidades. Não deixe marcadores sem nome.
+
+8. FORMATO DA SAÍDA
+
+Cada cidade gera um bloco com nome, máxima, mínima e panorama, separados
+por linhas em branco. A ordem da entrada é preservada.
+
+Um asterisco após o nome, como Japi *, indica uso da Open-Meteo.
+O asterisco não significa erro, mas exige atenção à identificação da fonte.
+Os detalhes da fonte e das falhas aparecem no terminal.
+
+Não há registro de data dentro do formato atual de previsao.txt.
+Confira a data da execução e não reaproveite a saída em outro dia.
+
+9. CACHE E BUSCA DE IDS
+
+O cache não guarda temperaturas: guarda identificadores de cidades.
+Ele pode ser reaproveitado em dias diferentes; a previsão é consultada
+novamente a cada execução.
+
+A seção ids relaciona nomes normalizados a IDs do Climatempo.
+A seção explorados registra páginas já visitadas na descoberta de IDs.
+Normalização remove acentos, espaços e pontuação para comparação.
+
+A versão atual aceita JSON UTF-8 com ou sem BOM, evitando o erro que
+ocorreu ao gravar arquivos pelo Windows PowerShell.
+
+Se aparecerem mensagens [busca 1/10], o ID do nome consultado não estava
+no cache carregado. O programa está explorando links de cidades conhecidas.
+Essa exploração é limitada e pode não encontrar a cidade desejada.
+
+Não apague o cache para resolver uma falha isolada. Preserve backup e
+confirme o ID na página correta do Climatempo antes de cadastrar manualmente.
+Não deduza um ID por sequência numérica ou pela proximidade de municípios.
+
+10. REPETIÇÃO E SINALIZAÇÃO DE FALHAS
+
+Por padrão, cidades com falha total ou fallback podem passar por outra
+tentativa após uma espera de 45 segundos. Se o Climatempo for recuperado,
+o bloco é atualizado. Se a primeira tentativa ficou sem dados e a segunda
+obtiver uma previsão válida pela API, o resultado também é atualizado.
+
+A repetição pode não resolver falta de ID quando todas as páginas conhecidas
+já estiverem marcadas como exploradas.
+
+Se houver ERRO no resultado, a execução retorna código 2 para sinalizar
+previsão incompleta. O TXT pode ter sido gravado mesmo assim: arquivo criado
+não significa que todas as cidades estejam prontas para o jornal.
+
+11. DIAGNÓSTICO RÁPIDO
+
+Cache ilegível:
+Verifique se está usando o script atualizado, se o JSON é válido e se ambos
+estão na mesma pasta. A versão atual aceita BOM.
+
+Cidade conhecida inicia busca:
+Confira qual cópia do script está executando, o cache ao lado dela e o nome
+na lista. Arquivos em pastas diferentes podem ter caches diferentes.
+
+ID não encontrado em 0 páginas:
+A fila de páginas não exploradas está vazia, ou a busca foi desativada.
+Isso não prova que a cidade não existe no Climatempo.
+
+Panorama indisponível:
+Pode haver mudança ou ambiguidade no HTML. A extração atual só usa os ícones
+quando encontra exatamente quatro títulos meteorológicos reconhecidos,
+ainda dependendo da ordem esperada do site. Conferir manualmente.
+
+Cidade não encontrada na API:
+O nome exato normalizado não foi confirmado no RN/BR entre os resultados
+recebidos. O programa não substitui por um homônimo de outro estado.
+
+KeyboardInterrupt:
+A execução foi interrompida, normalmente por Ctrl+C. Reexecute após o ajuste.
+
+12. CONFERÊNCIA ANTES DA EDIÇÃO
+
+- A execução foi feita hoje para o jornal de amanhã?
+- Todas as cidades esperadas estão presentes e na ordem correta?
+- Há ERRO, temperaturas ausentes ou avisos no terminal?
+- As cidades com asterisco foram identificadas como fonte alternativa?
+- Máxima e mínima estão coerentes?
+- O TXT foi conferido antes de aplicar os textos na timeline?
+
+13. ORIENTAÇÕES PARA FUTURAS MANUTENÇÕES
+
+Preservar o contexto de produção: hoje prepara amanhã, cidades do RN,
+Climatempo prioritário, API apenas como alternativa, e dois panoramas.
+Nunca completar ausência de informação com dados inventados.
+Não misturar temperaturas de uma fonte com panorama de outra.
+Não trocar a previsão por observação de tempo atual.
+Não afirmar que um teste simulado comprova a consulta real ao site.
+
+Melhorias futuras relevantes: extrair períodos por estrutura explícita do
+HTML, registrar data e fonte em relatório separado, fixar a data-alvo para
+toda a execução se atravessar a meia-noite, melhorar a distinção entre falha
+de leitura e ausência efetiva de previsão, e validar a integração na timeline.
+
+14. ESTADO DA VALIDAÇÃO
+
+O pacote foi testado localmente com respostas simuladas para prioridade de
+fonte, ausência parcial, fallback, restrição de cidade, data da API, valores
+nulos e as duas categorias. O cache também foi conferido.
+
+Esses testes não confirmam o HTML atual de todas as cidades, a disponibilidade
+das fontes em tempo real ou a aplicação no DaVinci Resolve. A execução local
+e a revisão editorial continuam necessárias antes de colocar o jornal no ar.

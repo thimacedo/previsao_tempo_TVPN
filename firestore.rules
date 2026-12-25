@@ -1,0 +1,192 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSearchRun(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'targetDate',
+          'targetDateLabel',
+          'cityCount',
+          'climatempoCount',
+          'openMeteoCount',
+          'highestTemp',
+          'highestCity',
+          'lowestTemp',
+          'lowestCity',
+          'entries',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'targetDate',
+          'targetDateLabel',
+          'cityCount',
+          'climatempoCount',
+          'openMeteoCount',
+          'highestTemp',
+          'highestCity',
+          'lowestTemp',
+          'lowestCity',
+          'entries',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.targetDate is string
+        && data.targetDate.size() == 10
+        && data.targetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.targetDateLabel is string
+        && data.targetDateLabel.size() >= 1
+        && data.targetDateLabel.size() <= 120
+        && data.cityCount is int
+        && data.cityCount >= 1
+        && data.cityCount <= 12
+        && data.climatempoCount is int
+        && data.climatempoCount >= 0
+        && data.climatempoCount <= 12
+        && data.openMeteoCount is int
+        && data.openMeteoCount >= 0
+        && data.openMeteoCount <= 12
+        && data.highestTemp is int
+        && data.highestTemp >= -20
+        && data.highestTemp <= 65
+        && data.highestCity is string
+        && data.highestCity.size() >= 1
+        && data.highestCity.size() <= 80
+        && data.lowestTemp is int
+        && data.lowestTemp >= -20
+        && data.lowestTemp <= 65
+        && data.lowestTemp <= data.highestTemp
+        && data.lowestCity is string
+        && data.lowestCity.size() >= 1
+        && data.lowestCity.size() <= 80
+        && data.entries is list
+        && data.entries.size() >= 1
+        && data.entries.size() <= 12
+        && data.entries[0] is map
+        && data.createdAt == request.time;
+    }
+
+    function isValidEditorialRules(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'allowOpenMeteoFallback',
+          'minValidTemp',
+          'maxValidTemp',
+          'solarPhrases',
+          'rainKeywords',
+          'cloudyKeywords',
+          'solarWmoCodes',
+          'journalEditorialNote',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'allowOpenMeteoFallback',
+          'minValidTemp',
+          'maxValidTemp',
+          'solarPhrases',
+          'rainKeywords',
+          'cloudyKeywords',
+          'solarWmoCodes',
+          'journalEditorialNote',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.allowOpenMeteoFallback is bool
+        && data.minValidTemp is int
+        && data.minValidTemp >= -20
+        && data.minValidTemp <= 30
+        && data.maxValidTemp is int
+        && data.maxValidTemp >= 30
+        && data.maxValidTemp <= 65
+        && data.minValidTemp < data.maxValidTemp
+        && data.solarPhrases is list
+        && data.solarPhrases.size() >= 1
+        && data.solarPhrases.size() <= 20
+        && data.solarPhrases[0] is string
+        && data.rainKeywords is list
+        && data.rainKeywords.size() >= 1
+        && data.rainKeywords.size() <= 20
+        && data.rainKeywords[0] is string
+        && data.cloudyKeywords is list
+        && data.cloudyKeywords.size() >= 1
+        && data.cloudyKeywords.size() <= 20
+        && data.cloudyKeywords[0] is string
+        && data.solarWmoCodes is list
+        && data.solarWmoCodes.size() >= 1
+        && data.solarWmoCodes.size() <= 10
+        && data.solarWmoCodes[0] is int
+        && data.journalEditorialNote is string
+        && data.journalEditorialNote.size() <= 500
+        && data.updatedAt == request.time;
+    }
+
+    match /users/{userId}/searchRuns/{runId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(runId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidId(runId) && isValidSearchRun(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(runId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/settings/editorialRules {
+      allow get: if isOwner(userId) && isValidId(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidEditorialRules(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidEditorialRules(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'allowOpenMeteoFallback',
+            'minValidTemp',
+            'maxValidTemp',
+            'solarPhrases',
+            'rainKeywords',
+            'cloudyKeywords',
+            'solarWmoCodes',
+            'journalEditorialNote',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

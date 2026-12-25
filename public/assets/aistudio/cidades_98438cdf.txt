@@ -1,0 +1,23 @@
+Bloco 1
+
+* Natal
+* Mossoró
+* Caicó
+
+Bloco 2
+
+* Parnamirim
+* Pau dos Ferros
+* Currais Novos
+
+Bloco 3
+
+* Assú
+* Santa Cruz
+* João Câmara
+
+Bloco 4
+
+* Apodi
+* Nova Cruz
+* Macau

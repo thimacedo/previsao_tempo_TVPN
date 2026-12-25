@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "SearchRun": {
+      "title": "SearchRun",
+      "description": "A recorded weather forecast search run with up to 12 Rio Grande do Norte cities for comparative newsroom analytics.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the newsroom user who saved this search run."
+        },
+        "targetDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Target forecast date (tomorrow in UTC-3) in YYYY-MM-DD format."
+        },
+        "targetDateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable Portuguese target date label."
+        },
+        "cityCount": {
+          "type": "integer",
+          "description": "Total number of valid cities recorded in this run (1 to 12)."
+        },
+        "climatempoCount": {
+          "type": "integer",
+          "description": "Count of cities sourced from Climatempo (0 to 12)."
+        },
+        "openMeteoCount": {
+          "type": "integer",
+          "description": "Count of cities sourced from Open-Meteo fallback (0 to 12)."
+        },
+        "highestTemp": {
+          "type": "integer",
+          "description": "Highest maximum temperature recorded across cities in this run (-20 to 65)."
+        },
+        "highestCity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "City with the highest recorded maximum temperature in this run."
+        },
+        "lowestTemp": {
+          "type": "integer",
+          "description": "Lowest minimum temperature recorded across cities in this run (-20 to 65)."
+        },
+        "lowestCity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "City with the lowest recorded minimum temperature in this run."
+        },
+        "entries": {
+          "type": "array",
+          "description": "Bounded array (1 to 12 items) of city forecast entries recorded in this search run."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the search run was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "targetDate",
+        "targetDateLabel",
+        "cityCount",
+        "climatempoCount",
+        "openMeteoCount",
+        "highestTemp",
+        "highestCity",
+        "lowestTemp",
+        "lowestCity",
+        "entries",
+        "createdAt"
+      ]
+    },
+    "EditorialRules": {
+      "title": "EditorialRules",
+      "description": "Customizable weather classification and validation rules for the newsroom collector, restorable to LEIA-ME defaults.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the rule owner."
+        },
+        "allowOpenMeteoFallback": {
+          "type": "boolean",
+          "description": "Whether Open-Meteo fallback is allowed when Climatempo fails."
+        },
+        "minValidTemp": {
+          "type": "integer",
+          "description": "Minimum coherent temperature threshold in Celsius (-20 to 30)."
+        },
+        "maxValidTemp": {
+          "type": "integer",
+          "description": "Maximum coherent temperature threshold in Celsius (30 to 65)."
+        },
+        "solarPhrases": {
+          "type": "array",
+          "description": "Bounded list (1 to 20 strings) of Climatempo period phrases classified as Ensolarado."
+        },
+        "rainKeywords": {
+          "type": "array",
+          "description": "Bounded list (1 to 20 strings) of rain-related stems classified as Nublado."
+        },
+        "cloudyKeywords": {
+          "type": "array",
+          "description": "Bounded list (1 to 20 strings) of cloud/fog stems classified as Nublado."
+        },
+        "solarWmoCodes": {
+          "type": "array",
+          "description": "Bounded list (1 to 10 integers) of Open-Meteo WMO codes classified as Ensolarado."
+        },
+        "journalEditorialNote": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional custom editorial note displayed to newsroom operators."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest rule update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "allowOpenMeteoFallback",
+        "minValidTemp",
+        "maxValidTemp",
+        "solarPhrases",
+        "rainKeywords",
+        "cloudyKeywords",
+        "solarWmoCodes",
+        "journalEditorialNote",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/searchRuns/{runId}": {
+      "schema": {
+        "$ref": "#/entities/SearchRun"
+      },
+      "description": "User-owned forecast search history runs for comparative RN city frequency and temperature records."
+    },
+    "/users/{userId}/settings/editorialRules": {
+      "schema": {
+        "$ref": "#/entities/EditorialRules"
+      },
+      "description": "User-owned customizable editorial rules configuration."
+    }
+  }
+}
