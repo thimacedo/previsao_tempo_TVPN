@@ -464,8 +464,30 @@ async function createServer() {
     res.send(script);
   });
 
+  // Avoid noisy /favicon.ico 404s in dev and prod
+  app.get("/favicon.ico", (_req, res) => {
+    const svgPath = path.resolve(__dirname, "public", "favicon.svg");
+    if (fs.existsSync(svgPath)) {
+      res.type("image/svg+xml").sendFile(svgPath);
+      return;
+    }
+    res.status(204).end();
+  });
+
+  // Return clean JSON 404 for unknown /api/* routes instead of HTML
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Endpoint de API não encontrado." });
+  });
+
   // Dev vs Production static/Vite serving
-  const isProd = process.env.NODE_ENV === "production";
+  const distDir = path.resolve(__dirname, "dist");
+  const isTsx = process.execArgv.some((arg) => arg.includes("tsx"));
+  const isProd =
+    process.env.NODE_ENV === "production" ||
+    (!isTsx &&
+      process.env.NODE_ENV !== "development" &&
+      fs.existsSync(path.join(distDir, "index.html")));
+
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -474,16 +496,17 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, "dist");
     app.use(express.static(distDir));
-    app.get("/{*splat}", (_req, res) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distDir, "index.html"));
     });
   }
 
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, "0.0.0.0", () => {
-    console.log(`Boletim TempoRN server listening on http://0.0.0.0:${port}`);
+    console.log(
+      `Boletim TempoRN server (${isProd ? "production" : "development"}) listening on http://0.0.0.0:${port}`
+    );
   });
 }
 

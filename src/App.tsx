@@ -11,6 +11,10 @@ import { ResolveTracksView } from "./components/ResolveTracksView";
 import { WhatsappImporter } from "./components/WhatsappImporter";
 import { auth, signInWithGoogle, signOutGoogle } from "./lib/firebase";
 import {
+  fetchCityOpenMeteoClient,
+  getTomorrowFortalezaClient,
+} from "./lib/clientWeatherFallback";
+import {
   buildSearchRunPayload,
   createCloudSearchRun,
   deleteCloudSearchRun,
@@ -145,11 +149,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isLoadingCloud, setIsLoadingCloud] = useState(false);
   const [isSavingRules, setIsSavingRules] = useState(false);
-  const [targetDate, setTargetDate] = useState({
-    iso: "",
-    label: "Calculando data de amanhã (UTC-3)...",
-    shortLabel: "",
-  });
+  const [targetDate, setTargetDate] = useState(getTomorrowFortalezaClient);
   const [cachedCitiesCount, setCachedCitiesCount] = useState(
     Object.keys(CLIMATEMPO_RN_IDS).length
   );
@@ -237,9 +237,9 @@ export default function App() {
   useEffect(() => {
     let active = true;
     fetch("/api/meta")
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!active) return;
+        if (!active || !data) return;
         if (data.targetDate) setTargetDate(data.targetDate);
         if (typeof data.cachedCitiesCount === "number") {
           setCachedCitiesCount(data.cachedCitiesCount);
@@ -484,6 +484,67 @@ export default function App() {
           }),
         });
 
+        if (res.status === 404) {
+          // Static-only hosting fallback: query Open-Meteo directly from the browser
+          let completed = 0;
+          for (let bIdx = 0; bIdx < sourceBlocks.length; bIdx++) {
+            const block = sourceBlocks[bIdx];
+            for (let cIdx = 0; cIdx < block.cities.length; cIdx++) {
+              if (controller.signal.aborted) break;
+              const slot = block.cities[cIdx];
+              setFetchProgress({
+                completed,
+                total: totalCities,
+                currentCity: `${slot.city} (Open-Meteo)`,
+              });
+              setBlocks((prev) =>
+                prev.map((b, bi) =>
+                  bi !== bIdx
+                    ? b
+                    : {
+                        ...b,
+                        cities: b.cities.map((c, ci) =>
+                          ci !== cIdx ? c : { ...c, source: "loading", error: null }
+                        ),
+                      }
+                )
+              );
+
+              const result = await fetchCityOpenMeteoClient(
+                slot.id,
+                slot.city,
+                streamDate.iso,
+                editorialRules
+              );
+              completed += 1;
+              receivedAnyResult = true;
+              snapshotBlocks[bIdx].cities[cIdx] = result;
+              setFetchProgress({
+                completed,
+                total: totalCities,
+                currentCity: result.city,
+              });
+              setBlocks((prev) =>
+                prev.map((b, bi) =>
+                  bi !== bIdx
+                    ? b
+                    : {
+                        ...b,
+                        cities: b.cities.map((c, ci) => (ci !== cIdx ? c : result)),
+                      }
+                )
+              );
+            }
+          }
+          if (receivedAnyResult) {
+            void recordSearchRun(snapshotBlocks, streamDate.iso, streamDate.label, true);
+          }
+          showToast(
+            "Backend /api indisponível neste link; consulta realizada via Open-Meteo (*)."
+          );
+          return;
+        }
+
         if (!res.ok || !res.body) {
           throw new Error("Falha ao iniciar a coleta no servidor.");
         }
@@ -650,8 +711,23 @@ export default function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: target.id, city: target.city, rules: editorialRules }),
         });
-        const data = (await res.json()) as { result?: CityForecast };
-        if (data.result) {
+
+        let freshResult: CityForecast | undefined;
+        if (res.status === 404) {
+          freshResult = await fetchCityOpenMeteoClient(
+            target.id,
+            target.city,
+            targetDateRef.current.iso,
+            editorialRules
+          );
+        } else if (res.ok) {
+          const data = (await res.json()) as { result?: CityForecast };
+          freshResult = data.result;
+        } else {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        if (freshResult) {
           setBlocks((prev) =>
             prev.map((b, bIdx) =>
               bIdx !== blockIndex
@@ -659,7 +735,7 @@ export default function App() {
                 : {
                     ...b,
                     cities: b.cities.map((c, cIdx) =>
-                      cIdx !== cityIndex ? c : data.result!
+                      cIdx !== cityIndex ? c : freshResult!
                     ),
                   }
             )
