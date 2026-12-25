@@ -128,108 +128,91 @@ export function CityRow({
     }
   })();
 
-  const detailLine = (() => {
-    if (city.source === "error" && city.error) return city.error;
+  const detailParts = (() => {
+    if (city.source === "error" && city.error) return [city.error];
     if (city.source === "climatempo") {
       const parts: string[] = [];
       if (city.manha) parts.push(`Manhã: ${city.manha}`);
       if (city.tarde) parts.push(`Tarde: ${city.tarde}`);
       if (city.chance !== null) parts.push(`Chuva: ${city.chance}%`);
-      return parts.join(" · ");
+      if (parts.length === 0 && city.summary) parts.push(city.summary);
+      return parts;
     }
-    if (city.source === "open-meteo" && city.note) return city.note;
-    if (city.source === "manual") return "Ajustado manualmente na redação";
-    return null;
+    if (city.source === "open-meteo") {
+      const parts: string[] = [];
+      if (city.summary) parts.push(city.summary);
+      if (city.chance !== null) parts.push(`Chuva: ${city.chance}%`);
+      if (parts.length === 0 && city.note) parts.push(city.note);
+      return parts;
+    }
+    if (city.source === "manual") {
+      return [city.summary || "Ajustado manualmente na redação"];
+    }
+    return [];
   })();
 
   return (
     <div className="py-3.5 first:pt-2 last:pb-1 transition-colors">
-      <div className="flex items-start justify-between gap-4">
-        {/* Left: Slot index + city name + unboxed editorial metadata */}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2.5">
-            <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
-              0{slotIndex + 1}
-            </span>
-            <button
-              type="button"
-              onClick={openEditor}
-              disabled={isBusy || isLoading}
-              title="Editar cidade ou revisar previsão"
-              className="text-left text-[15px] font-semibold text-ink hover:text-broadcast transition-colors truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-broadcast/40 rounded-xs cursor-pointer disabled:cursor-default"
-            >
-              {city.city}
-              {city.hasFallback && (
-                <span
-                  className="ml-1 font-mono text-solar font-semibold"
-                  title="Fonte alternativa: Open-Meteo"
-                >
-                  *
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="mt-1 pl-6 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
-            <span
-              className={
-                city.source === "error"
-                  ? "text-broadcast font-medium"
-                  : city.source === "open-meteo"
-                    ? "text-solar font-medium"
-                    : city.source === "manual"
-                      ? "text-cloudy font-medium"
-                      : ""
-              }
-            >
-              {sourceLabel}
-            </span>
-            {detailLine && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate max-w-[340px]" title={detailLine}>
-                  {detailLine}
-                </span>
-              </>
+      {/* Primary row: slot + full city name on left, temps + panorama + actions on right */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 flex items-baseline gap-2">
+          <span className="font-mono text-xs text-ink-muted tabular-nums shrink-0">
+            0{slotIndex + 1}
+          </span>
+          <button
+            type="button"
+            onClick={openEditor}
+            disabled={isBusy || isLoading}
+            title="Editar cidade ou revisar previsão"
+            className="text-left text-[15px] font-semibold text-ink hover:text-broadcast leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-broadcast/40 rounded-xs cursor-pointer disabled:cursor-default"
+          >
+            {city.city}
+            {city.hasFallback && (
+              <span
+                className="ml-1 font-mono text-solar font-semibold"
+                title="Fonte alternativa: Open-Meteo"
+              >
+                *
+              </span>
             )}
-          </div>
+          </button>
         </div>
 
         {/* Right: Tabular temps + panorama + clean icon affordances */}
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           {isLoading ? (
-            <div className="flex items-center gap-3">
-              <div className="h-5 w-16 bg-surface-muted animate-pulse rounded-xs" />
-              <div className="h-5 w-24 bg-surface-muted animate-pulse rounded-xs" />
+            <div className="flex items-center gap-2.5">
+              <div className="h-5 w-14 bg-surface-muted animate-pulse rounded-xs" />
+              <div className="h-5 w-20 bg-surface-muted animate-pulse rounded-xs" />
             </div>
           ) : (
             <>
-              <div className="text-right font-mono tabular-nums leading-tight min-w-[74px]">
-                <div className="text-[15px] font-semibold text-ink">
+              <div className="text-right font-mono tabular-nums leading-tight">
+                <div className="text-[15px] font-semibold text-ink whitespace-nowrap">
                   {city.max !== null ? `${city.max}°` : "--"}
                   <span className="mx-1 text-hairline-strong font-normal">/</span>
                   <span className="text-ink-muted font-medium">
                     {city.min !== null ? `${city.min}°` : "--"}
                   </span>
                 </div>
-                <div className="text-[11px] text-ink-muted">Máx / Mín</div>
+                <div className="text-[10px] text-ink-muted">Máx / Mín</div>
               </div>
 
-              <div className="w-[106px] flex items-center justify-end gap-1.5 text-xs font-medium">
+              <div className="min-w-[88px] flex items-center justify-end gap-1.5 text-xs font-medium">
                 {city.panorama === "Ensolarado" ? (
                   <>
-                    <Sun className="w-4 h-4 text-solar shrink-0" aria-hidden="true" />
+                    <Sun className="w-3.5 h-3.5 text-solar shrink-0" aria-hidden="true" />
                     <span className="text-solar whitespace-nowrap">Ensolarado</span>
                   </>
                 ) : city.panorama === "Nublado" ? (
                   <>
-                    <Cloud className="w-4 h-4 text-cloudy shrink-0" aria-hidden="true" />
+                    <Cloud className="w-3.5 h-3.5 text-cloudy shrink-0" aria-hidden="true" />
                     <span className="text-cloudy whitespace-nowrap">Nublado</span>
                   </>
                 ) : city.source === "error" ? (
                   <>
                     <AlertTriangle
-                      className="w-4 h-4 text-broadcast shrink-0"
+                      className="w-3.5 h-3.5 text-broadcast shrink-0"
                       aria-hidden="true"
                     />
                     <span className="text-broadcast whitespace-nowrap">Revisar</span>
@@ -241,14 +224,14 @@ export function CityRow({
             </>
           )}
 
-          <div className="flex items-center gap-1 border-l border-hairline pl-2.5">
+          <div className="flex items-center gap-0.5 border-l border-hairline pl-2">
             <button
               type="button"
               onClick={openEditor}
               disabled={isBusy || isLoading}
               aria-label={`Editar ${city.city}`}
               title="Edição rápida de cidade e previsão"
-              className="p-2 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-md transition-colors cursor-pointer disabled:opacity-40"
+              className="p-1.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-md transition-colors cursor-pointer disabled:opacity-40"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -258,7 +241,7 @@ export function CityRow({
               disabled={isBusy || isLoading}
               aria-label={`Reconsultar ${city.city}`}
               title="Consultar esta cidade no Climatempo"
-              className="p-2 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-md transition-colors cursor-pointer disabled:opacity-40"
+              className="p-1.5 text-ink-muted hover:text-ink hover:bg-surface-muted rounded-md transition-colors cursor-pointer disabled:opacity-40"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-broadcast" : ""}`}
@@ -266,6 +249,31 @@ export function CityRow({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Full-width bottom metadata line — complete text, zero clipping */}
+      <div className="mt-1.5 pl-6 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-muted leading-relaxed">
+        <span
+          className={
+            city.source === "error"
+              ? "text-broadcast font-medium"
+              : city.source === "open-meteo"
+                ? "text-solar font-medium"
+                : city.source === "manual"
+                  ? "text-cloudy font-medium"
+                  : "font-medium text-ink-muted"
+          }
+        >
+          {sourceLabel}
+        </span>
+        {detailParts.map((part, idx) => (
+          <span key={idx} className="inline-flex items-baseline gap-2">
+            <span aria-hidden="true" className="text-hairline-strong">
+              ·
+            </span>
+            <span>{part}</span>
+          </span>
+        ))}
       </div>
 
       {/* Compact inline editor */}
