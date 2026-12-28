@@ -36,6 +36,7 @@ import {
   formatPrevisaoTxt,
   resolveCanonicalCityKey,
   sanitizeEditorialRules,
+  sanitizeTrackConfig,
   type CityForecast,
   type EditorialRulesConfig,
   type ForecastBlock,
@@ -49,7 +50,7 @@ type ActiveTab = "boletim" | "jornalismo" | "memoria" | "resolve" | "regras";
 type ResolveSubTab = "bridge" | "trilhas";
 
 const STORAGE_BLOCKS_KEY = "temporn_blocks_v1";
-const STORAGE_TRACKS_KEY = "temporn_tracks_v1";
+const STORAGE_TRACKS_KEY = "temporn_tracks_v2";
 
 function createDefaultBlocks(): ForecastBlock[] {
   return DEFAULT_BLOCKS_SPEC.map((spec, bIdx) => ({
@@ -123,19 +124,10 @@ function loadSavedBlockCities(): ForecastBlock[] {
 function loadSavedTrackConfig(): ResolveTrackConfig {
   try {
     const raw = localStorage.getItem(STORAGE_TRACKS_KEY);
-    if (!raw) return DEFAULT_TRACK_CONFIG;
-    const parsed = JSON.parse(raw) as ResolveTrackConfig;
-    if (
-      parsed &&
-      typeof parsed.baseTrack === "number" &&
-      Array.isArray(parsed.slots) &&
-      parsed.slots.length === 3
-    ) {
-      return parsed;
-    }
-    return DEFAULT_TRACK_CONFIG;
+    if (!raw) return sanitizeTrackConfig(DEFAULT_TRACK_CONFIG);
+    return sanitizeTrackConfig(JSON.parse(raw));
   } catch {
-    return DEFAULT_TRACK_CONFIG;
+    return sanitizeTrackConfig(DEFAULT_TRACK_CONFIG);
   }
 }
 
@@ -259,7 +251,7 @@ export default function App() {
           ) {
             setBlocks(data.published.blocks);
             if (data.published.trackConfig) {
-              setTrackConfig(data.published.trackConfig);
+              setTrackConfig(sanitizeTrackConfig(data.published.trackConfig));
             }
             setHasUnpublishedChanges(false);
             setShowWhatsappImporter(false);
@@ -971,7 +963,15 @@ export default function App() {
       setPublished(data.published);
       if (data.endpoints) setEndpoints(data.endpoints);
       setHasUnpublishedChanges(false);
-      showToast("Boletim publicado nos endpoints JSON e TXT da Bridge Lua.");
+      if (data.duplicate) {
+        showToast(
+          `Boletim idêntico já publicado (${data.published?.publicationId ?? "ativo"}).`
+        );
+      } else {
+        showToast(
+          `Boletim publicado na Bridge Lua (${data.published?.publicationId ?? "v2.0"}).`
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Erro ao publicar na bridge.");
     } finally {
@@ -1194,6 +1194,7 @@ export default function App() {
                     key={block.blockNumber}
                     block={block}
                     baseTrack={trackConfig.baseTrack}
+                    marker={trackConfig.blockMarkers[bIdx] ?? `BLOCO${block.blockNumber}`}
                     isBusy={isFetching || isRetrying}
                     onRefreshCity={(cIdx) => handleRefreshCity(bIdx, cIdx)}
                     onUpdateCity={(cIdx, patch) => handleUpdateCity(bIdx, cIdx, patch)}
@@ -1279,7 +1280,7 @@ export default function App() {
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
-                Trilhas V1–V19
+                Trilhas V1–V10
               </button>
             </div>
 
@@ -1351,7 +1352,7 @@ export default function App() {
               }}
               className="hover:text-ink transition-colors cursor-pointer"
             >
-              Mapa V1–V19
+              Mapa V1–V10
             </button>
             <button
               type="button"

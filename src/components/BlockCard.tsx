@@ -4,6 +4,7 @@ import { CityRow } from "./CityRow";
 interface BlockCardProps {
   block: ForecastBlock;
   baseTrack: number;
+  marker?: string;
   isBusy: boolean;
   onRefreshCity: (cityIndex: number) => void;
   onUpdateCity: (
@@ -21,6 +22,7 @@ interface BlockCardProps {
 export function BlockCard({
   block,
   baseTrack,
+  marker,
   isBusy,
   onRefreshCity,
   onUpdateCity,
@@ -39,7 +41,7 @@ export function BlockCard({
             {block.title}
           </h2>
           <span className="font-mono text-xs text-ink-muted tabular-nums">
-            V{baseTrack} · Clipe #{block.blockNumber}
+            V{baseTrack} · {marker ?? `BLOCO${block.blockNumber}`}
           </span>
         </div>
 

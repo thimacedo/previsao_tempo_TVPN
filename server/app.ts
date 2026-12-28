@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import express from "express";
 import fs from "fs";
 import os from "os";
@@ -5,18 +6,21 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { CLIMATEMPO_RN_IDS } from "../src/shared/rnCities.ts";
 import {
+  BRIDGE_SCHEMA_VERSION,
   DEFAULT_TRACK_CONFIG,
   computeBulletinStats,
+  formatCombinedTemperatures,
   formatJornalismoText,
   formatPrevisaoTxt,
   generateResolveLuaScript,
   resolveCanonicalCityKey,
   sanitizeEditorialRules,
+  sanitizeTrackConfig,
   type CityForecast,
   type ForecastBlock,
   type Panorama,
   type PublishedBulletin,
-  type ResolveSlotTracks,
+  type ResolveScriptMode,
   type ResolveTrackConfig,
 } from "../src/shared/types.ts";
 import {
@@ -34,13 +38,72 @@ const SNAPSHOT_FILE = path.resolve(DATA_DIR, "published_bulletin.json");
 
 let publishedBulletin: PublishedBulletin | null = null;
 
+function computePublicationHash(
+  targetDateIso: string,
+  blocks: ForecastBlock[],
+  trackConfig: ResolveTrackConfig
+): string {
+  const canonical = {
+    schemaVersion: BRIDGE_SCHEMA_VERSION,
+    targetDate: targetDateIso,
+    trackConfig,
+    blocks: blocks.map((b) => ({
+      blockNumber: b.blockNumber,
+      title: b.title,
+      cities: b.cities.map((c) => ({
+        city: c.city,
+        max: c.max,
+        min: c.min,
+        panorama: c.panorama,
+        hasFallback: c.hasFallback,
+      })),
+    })),
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+function createPublicationId(targetDateIso: string, contentHash: string, nowIso: string): string {
+  const datePart = targetDateIso.replace(/-/g, "");
+  const timePart = nowIso.slice(11, 19).replace(/:/g, "");
+  return `pub_${datePart}_${timePart}_${contentHash.slice(0, 8)}`;
+}
+
 function loadSavedBulletin(): void {
   try {
     if (fs.existsSync(SNAPSHOT_FILE)) {
       const raw = fs.readFileSync(SNAPSHOT_FILE, "utf-8");
-      const parsed = JSON.parse(raw) as PublishedBulletin;
+      const parsed = JSON.parse(raw) as Partial<PublishedBulletin>;
       if (parsed && Array.isArray(parsed.blocks) && typeof parsed.txt === "string") {
-        publishedBulletin = parsed;
+        const cleanTrackConfig = sanitizeTrackConfig(parsed.trackConfig);
+        const targetDateIso = String(parsed.targetDate ?? "");
+        const contentHash =
+          typeof parsed.contentHash === "string" && parsed.contentHash.length > 0
+            ? parsed.contentHash
+            : computePublicationHash(targetDateIso, parsed.blocks, cleanTrackConfig);
+        const publishedAt =
+          typeof parsed.publishedAt === "string" && parsed.publishedAt.length > 0
+            ? parsed.publishedAt
+            : new Date().toISOString();
+        const publicationId =
+          typeof parsed.publicationId === "string" && parsed.publicationId.length > 0
+            ? parsed.publicationId
+            : createPublicationId(targetDateIso || "00000000", contentHash, publishedAt);
+
+        publishedBulletin = {
+          schemaVersion: BRIDGE_SCHEMA_VERSION,
+          publicationId,
+          contentHash,
+          targetDate: targetDateIso,
+          targetDateLabel: String(parsed.targetDateLabel ?? targetDateIso),
+          timezone: "America/Fortaleza",
+          publishedAt,
+          generatedAt: String(parsed.generatedAt ?? publishedAt),
+          panoramas: ["Ensolarado", "Nublado"],
+          blocks: parsed.blocks,
+          trackConfig: cleanTrackConfig,
+          stats: parsed.stats ?? computeBulletinStats(parsed.blocks),
+          txt: parsed.txt,
+        };
       }
     }
   } catch {
@@ -85,44 +148,7 @@ function getPublicBaseUrl(req: express.Request): string {
   return `${proto}://${safeHost}`;
 }
 
-function isValidTrackInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 99;
-}
-
-function sanitizeTrackConfig(raw: unknown): ResolveTrackConfig {
-  if (!raw || typeof raw !== "object") return DEFAULT_TRACK_CONFIG;
-  const obj = raw as Partial<ResolveTrackConfig>;
-  const baseTrack = isValidTrackInt(obj.baseTrack)
-    ? obj.baseTrack
-    : DEFAULT_TRACK_CONFIG.baseTrack;
-
-  if (!Array.isArray(obj.slots) || obj.slots.length !== 3) {
-    return { baseTrack, slots: DEFAULT_TRACK_CONFIG.slots };
-  }
-
-  const sanitizedSlots = obj.slots.map((s, idx): ResolveSlotTracks => {
-    const fallback = DEFAULT_TRACK_CONFIG.slots[idx];
-    if (!s || typeof s !== "object") return fallback;
-    return {
-      nome: isValidTrackInt(s.nome) ? s.nome : fallback.nome,
-      max: isValidTrackInt(s.max) ? s.max : fallback.max,
-      min: isValidTrackInt(s.min) ? s.min : fallback.min,
-      icones: {
-        Ensolarado: isValidTrackInt(s.icones?.Ensolarado)
-          ? s.icones.Ensolarado
-          : fallback.icones.Ensolarado,
-        Nublado: isValidTrackInt(s.icones?.Nublado)
-          ? s.icones.Nublado
-          : fallback.icones.Nublado,
-        Chuvoso: isValidTrackInt(s.icones?.Chuvoso)
-          ? s.icones.Chuvoso
-          : fallback.icones.Chuvoso,
-      },
-    };
-  }) as [ResolveSlotTracks, ResolveSlotTracks, ResolveSlotTracks];
-
-  return { baseTrack, slots: sanitizedSlots };
-}
+// Track config sanitization is shared via src/shared/types.ts (sanitizeTrackConfig)
 
 function sanitizePublishedBlocks(raw: unknown): ForecastBlock[] | null {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 4) return null;
@@ -337,7 +363,7 @@ export function createApiApp(): express.Express {
     res.json({ targetDate, result });
   });
 
-  // Publish verified editorial bulletin to the live DaVinci Resolve bridge endpoints
+  // Publish verified editorial bulletin to the live DaVinci Resolve 21 bridge endpoints
   app.post("/api/bridge/publish", (req, res) => {
     const blocks = sanitizePublishedBlocks(req.body?.blocks);
     if (!blocks) {
@@ -347,11 +373,41 @@ export function createApiApp(): express.Express {
 
     const trackConfig = sanitizeTrackConfig(req.body?.trackConfig);
     const targetDate = getTomorrowFortaleza();
+    const forceRepublish = Boolean(req.body?.force);
+    const contentHash = computePublicationHash(targetDate.iso, blocks, trackConfig);
+    const baseUrl = getPublicBaseUrl(req);
+    const endpoints = {
+      baseUrl,
+      json: `${baseUrl}/api/bridge/latest.json`,
+      txt: `${baseUrl}/api/bridge/latest.txt`,
+      lua: `${baseUrl}/api/bridge/script.lua`,
+    };
+
+    // Duplicate publication guard: avoid creating redundant publicationIds when content is unchanged
+    if (
+      !forceRepublish &&
+      publishedBulletin &&
+      publishedBulletin.contentHash === contentHash
+    ) {
+      res.json({
+        ok: true,
+        duplicate: true,
+        message: "Conteúdo idêntico ao já publicado. publicationId atual preservado.",
+        published: publishedBulletin,
+        endpoints,
+      });
+      return;
+    }
+
     const nowIso = new Date().toISOString();
+    const publicationId = createPublicationId(targetDate.iso, contentHash, nowIso);
     const txt = formatPrevisaoTxt(blocks);
     const stats = computeBulletinStats(blocks);
 
     publishedBulletin = {
+      schemaVersion: BRIDGE_SCHEMA_VERSION,
+      publicationId,
+      contentHash,
       targetDate: targetDate.iso,
       targetDateLabel: targetDate.label,
       timezone: "America/Fortaleza",
@@ -366,23 +422,19 @@ export function createApiApp(): express.Express {
 
     saveBulletinSnapshot(publishedBulletin);
 
-    const baseUrl = getPublicBaseUrl(req);
     res.json({
       ok: true,
+      duplicate: false,
       published: publishedBulletin,
-      endpoints: {
-        baseUrl,
-        json: `${baseUrl}/api/bridge/latest.json`,
-        txt: `${baseUrl}/api/bridge/latest.txt`,
-        lua: `${baseUrl}/api/bridge/script.lua`,
-      },
+      endpoints,
     });
   });
 
-  // Public read-only DaVinci Resolve bridge endpoint: JSON
+  // Public read-only DaVinci Resolve 21 bridge endpoint: JSON (primary source for Lua script)
   app.get("/api/bridge/latest.json", (_req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
 
     if (!publishedBulletin) {
       res.status(404).json({
@@ -393,7 +445,9 @@ export function createApiApp(): express.Express {
     }
 
     res.json({
-      schemaVersion: "1.0",
+      schemaVersion: publishedBulletin.schemaVersion || BRIDGE_SCHEMA_VERSION,
+      publicationId: publishedBulletin.publicationId,
+      contentHash: publishedBulletin.contentHash,
       targetDate: publishedBulletin.targetDate,
       targetDateLabel: publishedBulletin.targetDateLabel,
       timezone: publishedBulletin.timezone,
@@ -403,6 +457,9 @@ export function createApiApp(): express.Express {
       resolveTrackConfig: publishedBulletin.trackConfig,
       blocks: publishedBulletin.blocks.map((block) => ({
         blockNumber: block.blockNumber,
+        marker:
+          publishedBulletin!.trackConfig.blockMarkers[block.blockNumber - 1] ??
+          `BLOCO${block.blockNumber}`,
         title: block.title,
         cities: block.cities.map((c, idx) => ({
           slot: idx + 1,
@@ -410,8 +467,9 @@ export function createApiApp(): express.Express {
           displayName: c.city + (c.hasFallback ? " *" : ""),
           max: c.max,
           min: c.min,
-          maxLabel: c.max !== null ? `${c.max}°` : "--",
-          minLabel: c.min !== null ? `${c.min}°` : "--",
+          maxLabel: c.max !== null ? `${c.max}°` : "--°",
+          minLabel: c.min !== null ? `${c.min}°` : "--°",
+          temperaturesLabel: formatCombinedTemperatures(c.max, c.min),
           panorama: c.panorama,
           summary: c.summary,
           source: c.source,
@@ -454,23 +512,35 @@ export function createApiApp(): express.Express {
     res.send(`${formatJornalismoText(publishedBulletin.blocks)}\n`);
   });
 
-  // Ready-to-run DaVinci Resolve Lua bridge script
+  // Ready-to-run DaVinci Resolve 21 Lua bridge script (Windows / macOS)
   app.get("/api/bridge/script.lua", (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
 
     if (req.query.download === "1") {
-      res.setHeader("Content-Disposition", 'attachment; filename="tempo_rn_bridge.lua"');
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="tempo_rn_bridge_resolve21.lua"'
+      );
     }
 
-    const dryRun = req.query.dryRun !== "0";
+    const rawMode = typeof req.query.mode === "string" ? req.query.mode.toLowerCase() : "";
+    let mode: ResolveScriptMode = "simulacao";
+    if (rawMode === "diagnostico" || rawMode === "simulacao" || rawMode === "aplicar") {
+      mode = rawMode;
+    } else if (req.query.dryRun === "0") {
+      mode = "aplicar";
+    }
+
+    const allowDuplicatePublication = req.query.allowDuplicate === "1";
     const baseUrl = getPublicBaseUrl(req);
     const trackConfig = publishedBulletin?.trackConfig ?? DEFAULT_TRACK_CONFIG;
     const script = generateResolveLuaScript({
       endpointBaseUrl: baseUrl,
       trackConfig,
-      dryRun,
+      mode,
+      allowDuplicatePublication,
     });
 
     res.send(script);

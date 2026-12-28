@@ -8,10 +8,13 @@ import {
   Send,
 } from "lucide-react";
 import {
+  BRIDGE_SCHEMA_VERSION,
+  formatCombinedTemperatures,
   formatPrevisaoTxt,
   generateResolveLuaScript,
   type ForecastBlock,
   type PublishedBulletin,
+  type ResolveScriptMode,
   type ResolveTrackConfig,
 } from "../shared/types";
 
@@ -34,7 +37,25 @@ interface BridgeLuaViewProps {
   onPublish: () => void;
 }
 
-type CodeTab = "lua" | "txt" | "json";
+type CodeTab = "lua" | "json" | "txt";
+
+const SCRIPT_MODES: Array<{ id: ResolveScriptMode; label: string; hint: string }> = [
+  {
+    id: "diagnostico",
+    label: "Diagnóstico",
+    hint: "Inspeciona timeline, marcadores BLOCO1..BLOCO4, faixas V1–V10 e parâmetros de Panorama_PNM sem editar nada.",
+  },
+  {
+    id: "simulacao",
+    label: "Simulação",
+    hint: "Valida JSON, UTF-8, compatibilidade dos títulos e lista cada alteração planejada sem gravar.",
+  },
+  {
+    id: "aplicar",
+    label: "Aplicar",
+    hint: "Valida integralmente, aplica na timeline ativa e verifica cada valor lido de volta antes de confirmar sucesso.",
+  },
+];
 
 export function BridgeLuaView({
   blocks,
@@ -50,7 +71,8 @@ export function BridgeLuaView({
   onPublish,
 }: BridgeLuaViewProps) {
   const [codeTab, setCodeTab] = useState<CodeTab>("lua");
-  const [dryRun, setDryRun] = useState(true);
+  const [scriptMode, setScriptMode] = useState<ResolveScriptMode>("simulacao");
+  const [allowDuplicate, setAllowDuplicate] = useState(false);
   const [probeResult, setProbeResult] = useState<{
     endpoint: string;
     status: number;
@@ -64,7 +86,9 @@ export function BridgeLuaView({
 
   const previewJson = useMemo(() => {
     const payload = {
-      schemaVersion: "1.0",
+      schemaVersion: published?.schemaVersion ?? BRIDGE_SCHEMA_VERSION,
+      publicationId: published?.publicationId ?? "aguardando_publicacao",
+      contentHash: published?.contentHash ?? null,
       targetDate: targetDateIso,
       targetDateLabel,
       timezone: "America/Fortaleza",
@@ -73,6 +97,7 @@ export function BridgeLuaView({
       resolveTrackConfig: trackConfig,
       blocks: blocks.map((block) => ({
         blockNumber: block.blockNumber,
+        marker: trackConfig.blockMarkers[block.blockNumber - 1] ?? `BLOCO${block.blockNumber}`,
         title: block.title,
         cities: block.cities.map((c, idx) => ({
           slot: idx + 1,
@@ -80,9 +105,11 @@ export function BridgeLuaView({
           displayName: c.city + (c.hasFallback ? " *" : ""),
           max: c.max,
           min: c.min,
-          maxLabel: c.max !== null ? `${c.max}°` : "--",
-          minLabel: c.min !== null ? `${c.min}°` : "--",
+          maxLabel: c.max !== null ? `${c.max}°` : "--°",
+          minLabel: c.min !== null ? `${c.min}°` : "--°",
+          temperaturesLabel: formatCombinedTemperatures(c.max, c.min),
           panorama: c.panorama,
+          summary: c.summary,
           source: c.source,
           hasFallback: c.hasFallback,
           error: c.error,
@@ -97,15 +124,21 @@ export function BridgeLuaView({
       generateResolveLuaScript({
         endpointBaseUrl: endpoints.baseUrl,
         trackConfig,
-        dryRun,
+        mode: scriptMode,
+        allowDuplicatePublication: allowDuplicate,
       }),
-    [endpoints.baseUrl, trackConfig, dryRun]
+    [endpoints.baseUrl, trackConfig, scriptMode, allowDuplicate]
   );
 
   const activeCode =
-    codeTab === "lua" ? previewLua : codeTab === "txt" ? previewTxt : previewJson;
+    codeTab === "lua" ? previewLua : codeTab === "json" ? previewJson : previewTxt;
 
-  const luaEndpointWithMode = `${endpoints.lua}?dryRun=${dryRun ? "1" : "0"}`;
+  const luaEndpointWithMode = `${endpoints.lua}?mode=${scriptMode}${
+    allowDuplicate ? "&allowDuplicate=1" : ""
+  }`;
+
+  const activeModeInfo =
+    SCRIPT_MODES.find((m) => m.id === scriptMode) ?? SCRIPT_MODES[1];
 
   const handleTestEndpoint = async (url: string, label: string) => {
     setProbing(true);
@@ -137,7 +170,7 @@ export function BridgeLuaView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "tempo_rn_bridge.lua";
+    a.download = "tempo_rn_bridge_resolve21.lua";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -145,10 +178,10 @@ export function BridgeLuaView({
   const handleDownloadActive = () => {
     const filename =
       codeTab === "lua"
-        ? "tempo_rn_bridge.lua"
-        : codeTab === "txt"
-          ? `previsao_${targetDateIso}.txt`
-          : `previsao_${targetDateIso}.json`;
+        ? "tempo_rn_bridge_resolve21.lua"
+        : codeTab === "json"
+          ? `previsao_${targetDateIso}.json`
+          : `previsao_${targetDateIso}.txt`;
     const mime =
       codeTab === "json"
         ? "application/json;charset=utf-8"
@@ -168,19 +201,23 @@ export function BridgeLuaView({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-hairline">
         <div>
           <p className="text-xs text-ink-muted">
-            Integração HTTP · DaVinci Resolve Fusion / Edit Scripting
+            DaVinci Resolve 21 · JSON Schema {BRIDGE_SCHEMA_VERSION} · 10 Faixas (V1–V10) ·
+            Panorama_PNM
           </p>
           <h1 className="font-editorial text-3xl font-semibold text-ink tracking-tight mt-1">
             Bridge Lua & Endpoints ao Vivo
           </h1>
           <p className="text-sm text-ink-muted mt-1.5 max-w-2xl leading-relaxed">
-            O script Lua no DaVinci Resolve consulta diretamente o endpoint HTTP desta página,
-            lê os 4 blocos validados pela redação e preenche os clipes Text+ e ícones de
-            Ensolarado/Nublado na timeline ativa.
+            O script Lua consome <code className="font-mono">/api/bridge/latest.json</code> com
+            decodificador JSON embutido, valida os marcadores{" "}
+            <code className="font-mono">BLOCO1–BLOCO4</code> na timeline ativa, aplica os{" "}
+            <code className="font-mono">Text+</code> combinados (máx/mín) e controla o gerador{" "}
+            <code className="font-mono">{trackConfig.panoramaGeneratorName}</code> com verificação
+            pós-gravação.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onPublish}
@@ -191,7 +228,7 @@ export function BridgeLuaView({
             {isPublishing
               ? "Publicando..."
               : published && !hasUnpublishedChanges
-                ? "Atualizar publicação"
+                ? "Verificar / Republicar"
                 : "Publicar boletim agora"}
           </button>
           <button
@@ -200,21 +237,31 @@ export function BridgeLuaView({
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-ink bg-surface hover:bg-surface-muted border border-hairline-strong rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            Baixar tempo_rn_bridge.lua
+            Baixar .lua (Windows)
           </button>
         </div>
       </div>
 
-      {/* Live endpoints table */}
+      {/* Publication metadata & live endpoints table */}
       <section className="bg-surface border border-hairline rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-hairline flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-semibold text-ink">
             Endereços HTTP para consulta externa
           </div>
-          <div className="text-xs text-ink-muted font-mono tabular-nums">
-            {published
-              ? `Publicado em ${new Date(published.publishedAt).toLocaleString("pt-BR")}`
-              : "Ainda não publicado — clique em Publicar boletim agora"}
+          <div className="text-xs text-ink-muted font-mono tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            {published ? (
+              <>
+                <span className="text-ink font-medium">{published.publicationId}</span>
+                <span aria-hidden="true">·</span>
+                <span>v{published.schemaVersion}</span>
+                <span aria-hidden="true">·</span>
+                <span>{published.targetDate}</span>
+                <span aria-hidden="true">·</span>
+                <span>{new Date(published.publishedAt).toLocaleString("pt-BR")}</span>
+              </>
+            ) : (
+              <span>Ainda não publicado — clique em Publicar boletim agora</span>
+            )}
           </div>
         </div>
 
@@ -222,21 +269,21 @@ export function BridgeLuaView({
           {[
             {
               key: "bridge-json",
-              name: "JSON Estruturado",
-              desc: "Blocos, slots, temperaturas, fontes e mapa de trilhas V1–V19",
+              name: "JSON Principal (Bridge Lua)",
+              desc: "Fonte primária do script Lua: publicationId, blocos, temperaturas combinadas e 10 faixas V1–V10",
               url: endpoints.json,
             },
             {
-              key: "bridge-txt",
-              name: "previsao.txt (Padrão RN)",
-              desc: "Formato de 7 linhas compatível com a bridge Lua e resolve_previsao.py",
-              url: endpoints.txt,
+              key: "bridge-lua",
+              name: "Script Lua Resolve 21",
+              desc: `Código Lua pronto (${activeModeInfo.label}) com decodificador JSON embutido para Windows`,
+              url: luaEndpointWithMode,
             },
             {
-              key: "bridge-lua",
-              name: "Script Lua Dinâmico",
-              desc: "Código Lua pronto já apontando para este servidor",
-              url: luaEndpointWithMode,
+              key: "bridge-txt",
+              name: "previsao.txt (Compatibilidade)",
+              desc: "Formato de texto auxiliar compatível com fluxos legados",
+              url: endpoints.txt,
             },
           ].map((item) => (
             <div
@@ -307,17 +354,17 @@ export function BridgeLuaView({
         )}
       </section>
 
-      {/* Main Inspector + Installation Steps */}
+      {/* Main Inspector + Windows Installation Steps */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 bg-surface border border-hairline rounded-lg overflow-hidden">
           <div className="px-5 py-3 border-b border-hairline flex flex-wrap items-center justify-between gap-3">
-            {/* Interactive segmented tabs */}
+            {/* Code tabs */}
             <div className="inline-flex items-center gap-1 p-1 bg-paper border border-hairline rounded-md">
               {(
                 [
                   { id: "lua", label: "Script Lua (.lua)" },
+                  { id: "json", label: "latest.json (v2.0)" },
                   { id: "txt", label: "previsao.txt" },
-                  { id: "json", label: "JSON Estruturado" },
                 ] as Array<{ id: CodeTab; label: string }>
               ).map((tab) => (
                 <button
@@ -335,21 +382,7 @@ export function BridgeLuaView({
               ))}
             </div>
 
-            <div className="flex items-center gap-3">
-              {codeTab === "lua" && (
-                <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer select-none whitespace-nowrap">
-                  <input
-                    type="checkbox"
-                    checked={dryRun}
-                    onChange={(e) => setDryRun(e.target.checked)}
-                    className="accent-broadcast rounded-xs"
-                  />
-                  <span>
-                    <code className="font-mono">DRY_RUN = {dryRun ? "true" : "false"}</code>
-                  </span>
-                </label>
-              )}
-
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => onCopy(`code-${codeTab}`, activeCode)}
@@ -379,29 +412,70 @@ export function BridgeLuaView({
             </div>
           </div>
 
+          {/* Mode selector bar for Lua tab */}
+          {codeTab === "lua" && (
+            <div className="px-5 py-3 bg-paper/70 border-b border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-ink">Modo do script:</span>
+                  <div className="inline-flex items-center gap-1 p-0.5 bg-surface border border-hairline rounded-md">
+                    {SCRIPT_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setScriptMode(m.id)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-xs transition-colors cursor-pointer whitespace-nowrap ${
+                          scriptMode === m.id
+                            ? "bg-ink text-white"
+                            : "text-ink-muted hover:text-ink"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-ink-muted leading-relaxed">
+                  {activeModeInfo.hint}
+                </p>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer select-none whitespace-nowrap shrink-0">
+                <input
+                  type="checkbox"
+                  checked={allowDuplicate}
+                  onChange={(e) => setAllowDuplicate(e.target.checked)}
+                  className="accent-broadcast rounded-xs"
+                />
+                <span>Permitir reaplicação duplicada</span>
+              </label>
+            </div>
+          )}
+
           <pre className="p-5 overflow-x-auto text-xs leading-relaxed font-mono text-ink bg-paper/60 max-h-[540px] overflow-y-auto">
             <code>{activeCode}</code>
           </pre>
         </div>
 
-        {/* Concise setup guide */}
+        {/* Concise Windows DaVinci Resolve 21 setup guide */}
         <aside className="lg:col-span-4 bg-surface border border-hairline rounded-lg p-5 space-y-4">
           <div>
             <h2 className="font-editorial text-xl font-semibold text-ink">
-              Instalação na ilha (Resolve)
+              Instalação no Windows (Resolve 21)
             </h2>
             <p className="text-xs text-ink-muted mt-1 leading-relaxed">
-              O script Lua usa o <code className="font-mono">curl</code> nativo do Windows 10/11
-              e macOS — sem instalar bibliotecas externas no DaVinci Resolve.
+              Script autônomo com decodificador JSON embutido e{" "}
+              <code className="font-mono">curl.exe</code> nativo do Windows 10/11 — sem instalar
+              bibliotecas externas.
             </p>
           </div>
 
           <ol className="space-y-3.5 text-xs text-ink leading-relaxed border-t border-hairline pt-4">
             <li className="space-y-1">
-              <div className="font-semibold">1. Salve o script Lua na pasta de Edit Scripts</div>
+              <div className="font-semibold">1. Salve na pasta de Edit Scripts</div>
               <p className="text-ink-muted">
-                No Windows, salve <code className="font-mono text-ink">tempo_rn_bridge.lua</code>{" "}
-                em:
+                Baixe <code className="font-mono text-ink">tempo_rn_bridge_resolve21.lua</code> e
+                copie para:
               </p>
               <div className="p-2 bg-paper border border-hairline rounded-xs font-mono text-[11px] break-all text-ink-muted">
                 %APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Edit\
@@ -409,32 +483,38 @@ export function BridgeLuaView({
             </li>
 
             <li className="space-y-1">
-              <div className="font-semibold">2. Publique o boletim revisado aqui</div>
+              <div className="font-semibold">2. Confira marcadores e 10 faixas na timeline ativa</div>
               <p className="text-ink-muted">
-                Após conferir as 12 cidades na aba <strong>Boletim</strong>, clique em{" "}
-                <strong>Publicar na Bridge Lua</strong> para atualizar{" "}
-                <code className="font-mono text-ink">/api/bridge/latest.txt</code> e{" "}
-                <code className="font-mono text-ink">/api/bridge/latest.json</code>.
+                Mantenha a timeline do boletim aberta e ativa (o script nunca cria nem duplica
+                timelines) com os marcadores{" "}
+                <code className="font-mono text-ink">BLOCO1</code>,{" "}
+                <code className="font-mono text-ink">BLOCO2</code>,{" "}
+                <code className="font-mono text-ink">BLOCO3</code> e{" "}
+                <code className="font-mono text-ink">BLOCO4</code> e as faixas{" "}
+                <code className="font-mono text-ink">V1–V10</code>.
               </p>
             </li>
 
             <li className="space-y-1">
-              <div className="font-semibold">3. Execute dentro do DaVinci Resolve</div>
+              <div className="font-semibold">3. Fluxo recomendado no Resolve 21</div>
               <p className="text-ink-muted">
-                Abra a timeline datada do boletim e acesse{" "}
+                Rode primeiro em <strong>Diagnóstico</strong> para conferir o ID do parâmetro de{" "}
+                <code className="font-mono text-ink">{trackConfig.panoramaGeneratorName}</code>,
+                depois em <strong>Simulação</strong> e por fim em <strong>Aplicar</strong> via{" "}
                 <code className="font-mono text-ink">
-                  Workspace &gt; Scripts &gt; Edit &gt; tempo_rn_bridge
+                  Workspace &gt; Scripts &gt; Edit &gt; tempo_rn_bridge_resolve21
                 </code>
-                . Acompanhe o log em <code className="font-mono text-ink">Workspace &gt; Console</code>.
+                .
               </p>
             </li>
 
             <li className="space-y-1 pt-2 border-t border-hairline">
-              <div className="font-semibold">Modo simulação (DRY_RUN)</div>
+              <div className="font-semibold">Segurança & confirmação</div>
               <p className="text-ink-muted">
-                Por segurança, o download padrão vem com{" "}
-                <code className="font-mono text-ink">DRY_RUN = true</code>. Desmarque a caixa ao
-                lado antes de baixar quando quiser que o script grave diretamente na timeline.
+                Antes de gravar qualquer clipe, o script valida JSON, UTF-8, faixas e compatibilidade
+                dos <code className="font-mono text-ink">Text+</code> e{" "}
+                <code className="font-mono text-ink">{trackConfig.panoramaGeneratorName}</code>. Após
+                aplicar, lê cada campo de volta e só confirma sucesso quando 100% conferem.
               </p>
             </li>
           </ol>

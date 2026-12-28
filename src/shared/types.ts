@@ -33,19 +33,26 @@ export interface ForecastBlock {
   cities: CityForecast[];
 }
 
+export const BRIDGE_SCHEMA_VERSION = "2.0";
+
+export type ResolveScriptMode = "diagnostico" | "simulacao" | "aplicar";
+
 export interface ResolveSlotTracks {
+  panorama: number;
   nome: number;
-  max: number;
-  min: number;
-  icones: {
-    Ensolarado: number;
-    Nublado: number;
-    Chuvoso: number;
-  };
+  temperaturas: number;
 }
 
 export interface ResolveTrackConfig {
+  totalTracks: number;
   baseTrack: number;
+  blockMarkers: [string, string, string, string];
+  panoramaGeneratorName: string;
+  panoramaParamName: string;
+  panoramaValues: {
+    Ensolarado: number | string;
+    Nublado: number | string;
+  };
   slots: [ResolveSlotTracks, ResolveSlotTracks, ResolveSlotTracks];
 }
 
@@ -59,6 +66,9 @@ export interface BulletinStats {
 }
 
 export interface PublishedBulletin {
+  schemaVersion: string;
+  publicationId: string;
+  contentHash: string;
   targetDate: string;
   targetDateLabel: string;
   timezone: "America/Fortaleza";
@@ -381,28 +391,146 @@ export const DEFAULT_BLOCKS_SPEC: Array<{ title: string; cities: string[] }> = [
 ];
 
 export const DEFAULT_TRACK_CONFIG: ResolveTrackConfig = {
+  totalTracks: 10,
   baseTrack: 1,
+  blockMarkers: ["BLOCO1", "BLOCO2", "BLOCO3", "BLOCO4"],
+  panoramaGeneratorName: "Panorama_PNM",
+  panoramaParamName: "Panorama",
+  panoramaValues: {
+    Ensolarado: 0,
+    Nublado: 1,
+  },
   slots: [
-    {
-      nome: 3,
-      max: 4,
-      min: 11,
-      icones: { Ensolarado: 14, Nublado: 2, Chuvoso: 15 },
-    },
-    {
-      nome: 6,
-      max: 7,
-      min: 12,
-      icones: { Ensolarado: 5, Nublado: 16, Chuvoso: 17 },
-    },
-    {
-      nome: 9,
-      max: 10,
-      min: 13,
-      icones: { Ensolarado: 18, Nublado: 8, Chuvoso: 19 },
-    },
+    { panorama: 2, nome: 3, temperaturas: 4 },
+    { panorama: 5, nome: 6, temperaturas: 7 },
+    { panorama: 8, nome: 9, temperaturas: 10 },
   ],
 };
+
+function isValidTrackInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 99;
+}
+
+function sanitizePanoramaValue(
+  value: unknown,
+  fallback: number | string
+): number | string {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim().slice(0, 60);
+    if (!trimmed) return fallback;
+    const asNum = Number(trimmed);
+    if (Number.isFinite(asNum) && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      return asNum;
+    }
+    return trimmed;
+  }
+  return fallback;
+}
+
+export function sanitizeTrackConfig(raw: unknown): ResolveTrackConfig {
+  if (!raw || typeof raw !== "object") {
+    return {
+      ...DEFAULT_TRACK_CONFIG,
+      blockMarkers: [...DEFAULT_TRACK_CONFIG.blockMarkers] as [string, string, string, string],
+      panoramaValues: { ...DEFAULT_TRACK_CONFIG.panoramaValues },
+      slots: [
+        { ...DEFAULT_TRACK_CONFIG.slots[0] },
+        { ...DEFAULT_TRACK_CONFIG.slots[1] },
+        { ...DEFAULT_TRACK_CONFIG.slots[2] },
+      ],
+    };
+  }
+
+  const obj = raw as Partial<ResolveTrackConfig>;
+  const baseTrack = isValidTrackInt(obj.baseTrack)
+    ? obj.baseTrack
+    : DEFAULT_TRACK_CONFIG.baseTrack;
+
+  const rawMarkers = Array.isArray(obj.blockMarkers) ? obj.blockMarkers : [];
+  const blockMarkers = DEFAULT_TRACK_CONFIG.blockMarkers.map((fallback, idx) => {
+    const candidate = rawMarkers[idx];
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim().slice(0, 32);
+    }
+    return fallback;
+  }) as [string, string, string, string];
+
+  const panoramaGeneratorName =
+    typeof obj.panoramaGeneratorName === "string" && obj.panoramaGeneratorName.trim().length > 0
+      ? obj.panoramaGeneratorName.trim().slice(0, 64)
+      : DEFAULT_TRACK_CONFIG.panoramaGeneratorName;
+
+  const panoramaParamName =
+    typeof obj.panoramaParamName === "string" && obj.panoramaParamName.trim().length > 0
+      ? obj.panoramaParamName.trim().slice(0, 64)
+      : DEFAULT_TRACK_CONFIG.panoramaParamName;
+
+  const panoramaValues = {
+    Ensolarado: sanitizePanoramaValue(
+      obj.panoramaValues?.Ensolarado,
+      DEFAULT_TRACK_CONFIG.panoramaValues.Ensolarado
+    ),
+    Nublado: sanitizePanoramaValue(
+      obj.panoramaValues?.Nublado,
+      DEFAULT_TRACK_CONFIG.panoramaValues.Nublado
+    ),
+  };
+
+  let slots: [ResolveSlotTracks, ResolveSlotTracks, ResolveSlotTracks] = [
+    { ...DEFAULT_TRACK_CONFIG.slots[0] },
+    { ...DEFAULT_TRACK_CONFIG.slots[1] },
+    { ...DEFAULT_TRACK_CONFIG.slots[2] },
+  ];
+
+  if (Array.isArray(obj.slots) && obj.slots.length === 3) {
+    const hasNewSchema = obj.slots.every(
+      (s) =>
+        s &&
+        typeof s === "object" &&
+        "panorama" in s &&
+        "temperaturas" in s &&
+        "nome" in s
+    );
+    if (hasNewSchema) {
+      slots = obj.slots.map((s, idx): ResolveSlotTracks => {
+        const fb = DEFAULT_TRACK_CONFIG.slots[idx];
+        return {
+          panorama: isValidTrackInt(s.panorama) ? s.panorama : fb.panorama,
+          nome: isValidTrackInt(s.nome) ? s.nome : fb.nome,
+          temperaturas: isValidTrackInt(s.temperaturas) ? s.temperaturas : fb.temperaturas,
+        };
+      }) as [ResolveSlotTracks, ResolveSlotTracks, ResolveSlotTracks];
+    }
+  }
+
+  const maxTrackUsed = Math.max(
+    10,
+    baseTrack,
+    ...slots.flatMap((s) => [s.panorama, s.nome, s.temperaturas])
+  );
+
+  return {
+    totalTracks: maxTrackUsed,
+    baseTrack,
+    blockMarkers,
+    panoramaGeneratorName,
+    panoramaParamName,
+    panoramaValues,
+    slots,
+  };
+}
+
+export function formatCombinedTemperatures(
+  max: number | null,
+  min: number | null
+): string {
+  const maxStr = max !== null ? `${max}°` : "--°";
+  const minStr = min !== null ? `${min}°` : "--°";
+  return `${maxStr}\n${minStr}`;
+}
 
 // Official spelling aliases in Rio Grande do Norte (e.g., Assú <-> Açu, Boa Saúde <-> Januário Cicco)
 export const RN_KEY_ALIASES: Record<string, string> = {
@@ -508,268 +636,5 @@ export function formatJornalismoText(blocks: ForecastBlock[]): string {
   return blocks.map(formatJornalismoBlock).join("\n\n");
 }
 
-function escapeLuaString(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\r/g, "")
-    .replace(/\n/g, "\\n");
-}
+export { generateResolveLuaScript, type ResolveLuaScriptOptions } from "./resolveLuaGenerator.ts";
 
-function sanitizeEndpointOrigin(rawBase: string): string {
-  try {
-    const parsed = new URL(rawBase);
-    if (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(parsed.host)
-    ) {
-      return parsed.origin;
-    }
-  } catch {
-    // Fallback to safe localhost origin
-  }
-  return "http://localhost:3000";
-}
-
-export function generateResolveLuaScript(options: {
-  endpointBaseUrl: string;
-  trackConfig: ResolveTrackConfig;
-  dryRun: boolean;
-}): string {
-  const cleanBase = sanitizeEndpointOrigin(options.endpointBaseUrl);
-  const txtUrl = escapeLuaString(`${cleanBase}/api/bridge/latest.txt`);
-  const jsonUrl = escapeLuaString(`${cleanBase}/api/bridge/latest.json`);
-  const { baseTrack, slots } = options.trackConfig;
-
-  const slotLines = slots
-    .map(
-      (s, idx) =>
-        `  [${idx + 1}] = { nome = ${s.nome}, max = ${s.max}, min = ${s.min}, icones = { Ensolarado = ${s.icones.Ensolarado}, Nublado = ${s.icones.Nublado}, Chuvoso = ${s.icones.Chuvoso} } }`
-    )
-    .join(",\n");
-
-  return `--[[
-  Boletim TempoRN — Bridge Lua para DaVinci Resolve
-  Onde salvar (Windows):
-    %APPDATA%\\Blackmagic Design\\DaVinci Resolve\\Support\\Fusion\\Scripts\\Edit\\tempo_rn_bridge.lua
-  Onde salvar (macOS):
-    ~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/tempo_rn_bridge.lua
-  Como executar:
-    Workspace > Scripts > Edit > tempo_rn_bridge  (acompanhe em Workspace > Console)
-
-  Endpoints configurados:
-    TXT:  ${txtUrl}
-    JSON: ${jsonUrl}
-]]
-
-local ENDPOINT_TXT = "${txtUrl}"
-local DRY_RUN = ${options.dryRun ? "true" : "false"} -- true = simula no Console; false = aplica na timeline
-local TRILHA_BASE = ${baseTrack} -- trilha com os clipes-base de cada bloco (1 clipe = 1 bloco)
-
--- Mapeamento de trilhas de vídeo (V) por slot da tela (1ª, 2ª e 3ª cidade)
--- Padrão editorial RN: apenas Ensolarado e Nublado ativos (Chuvoso permanece desligado)
-local SLOTS = {
-${slotLines}
-}
-
-local PANORAMAS_VALIDOS = {
-  Ensolarado = true,
-  Nublado = true,
-}
-
-local function trim(s)
-  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function fetch_url(url)
-  local cmd = 'curl -fsSL --max-time 20 "' .. url .. '"'
-  local handle = io.popen(cmd, "r")
-  if not handle then
-    return nil, "Não foi possível executar curl no sistema."
-  end
-  local body = handle:read("*a")
-  handle:close()
-  if not body or #trim(body) == 0 then
-    return nil, "Resposta vazia do endpoint. Verifique se o boletim foi publicado."
-  end
-  return body, nil
-end
-
-local function parse_previsao_txt(conteudo)
-  local linhas = {}
-  for linha in (conteudo:gsub("\r\n", "\n") .. "\n"):gmatch("(.-)\n") do
-    table.insert(linhas, linha)
-  end
-
-  local blocos = {}
-  local i, n = 1, #linhas
-
-  while i <= n do
-    local s = trim(linhas[i])
-    if s == "" then
-      i = i + 1
-    elseif s:lower():match("^bloco") then
-      table.insert(blocos, {})
-      i = i + 1
-    elseif #blocos == 0 then
-      print("Aviso: linha fora de bloco ignorada -> " .. s)
-      i = i + 1
-    else
-      local cidade = s:gsub("^%s*%*+%s*", ""):gsub("%s*%*%s*$", "")
-      local j = i + 1
-      while j <= n and trim(linhas[j]) == "" do j = j + 1 end
-      local mx_raw = j <= n and trim(linhas[j]) or ""
-      local mx = mx_raw:match("^(-?%d+)%s*°?$")
-      if not mx then
-        print("Aviso: cidade sem máxima válida, ignorada -> " .. cidade)
-        i = i + 1
-      else
-        j = j + 1
-        while j <= n and trim(linhas[j]) == "" do j = j + 1 end
-        local mn_raw = j <= n and trim(linhas[j]) or ""
-        local mn = mn_raw:match("^(-?%d+)%s*°?$")
-        if not mn then
-          print("Aviso: cidade sem mínima válida, ignorada -> " .. cidade)
-          i = i + 1
-        else
-          j = j + 1
-          while j <= n and trim(linhas[j]) == "" do j = j + 1 end
-          local pan = j <= n and trim(linhas[j]) or ""
-          table.insert(blocos[#blocos], {
-            cidade = cidade,
-            max = tonumber(mx),
-            min = tonumber(mn),
-            pan = pan,
-          })
-          i = j + 1
-        end
-      end
-    end
-  end
-
-  return blocos
-end
-
-local function item_no_bloco(tl, trilha, base)
-  local itens = tl:GetItemListInTrack("video", trilha) or {}
-  local base_start = base:GetStart()
-  local base_end = base:GetEnd()
-  for _, it in ipairs(itens) do
-    if it:GetStart() < base_end and it:GetEnd() > base_start then
-      return it
-    end
-  end
-  return nil
-end
-
-local function set_texto(item, texto)
-  local comp = item:GetFusionCompByIndex(1)
-  if not comp then
-    return false
-  end
-  local tools = comp:GetToolList(false) or {}
-  for _, tool in pairs(tools) do
-    local attrs = tool:GetAttrs()
-    if attrs and attrs.TOOLS_RegID == "TextPlus" then
-      tool:SetInput("StyledText", texto)
-      return true
-    end
-  end
-  return false
-end
-
-local function main()
-  local resolve_app = resolve
-  if not resolve_app and bmd and bmd.scriptapp then
-    resolve_app = bmd.scriptapp("Resolve")
-  end
-  if not resolve_app then
-    print("ERRO: Execute este script dentro do DaVinci Resolve (Workspace > Scripts > Edit).")
-    return
-  end
-
-  local pm = resolve_app:GetProjectManager()
-  local projeto = pm and pm:GetCurrentProject()
-  if not projeto then
-    print("ERRO: Nenhum projeto aberto no DaVinci Resolve.")
-    return
-  end
-
-  local tl = projeto:GetCurrentTimeline()
-  if not tl then
-    print("ERRO: Nenhuma timeline ativa encontrada.")
-    return
-  end
-
-  print("Consultando Boletim TempoRN em: " .. ENDPOINT_TXT)
-  local corpo, err = fetch_url(ENDPOINT_TXT)
-  if not corpo then
-    print("ERRO ao consultar bridge: " .. tostring(err))
-    return
-  end
-
-  local blocos = parse_previsao_txt(corpo)
-  if #blocos == 0 then
-    print("ERRO: Nenhum bloco lido do endpoint.")
-    return
-  end
-
-  local bases = tl:GetItemListInTrack("video", TRILHA_BASE) or {}
-  table.sort(bases, function(a, b) return a:GetStart() < b:GetStart() end)
-
-  if #bases < #blocos then
-    print(string.format("ERRO: %d blocos recebidos, mas apenas %d clipes na trilha V%d.", #blocos, #bases, TRILHA_BASE))
-    return
-  end
-
-  for b_idx, cidades in ipairs(blocos) do
-    local base = bases[b_idx]
-    for pos, c in ipairs(cidades) do
-      local slot = SLOTS[pos]
-      if not slot then
-        print(string.format("[B%d] %s: sem slot configurado para posição %d", b_idx, c.cidade, pos))
-      elseif not PANORAMAS_VALIDOS[c.pan] then
-        print(string.format("[B%d] %s: panorama '%s' fora do padrão (Ensolarado/Nublado) — ignorada", b_idx, c.cidade, c.pan))
-      else
-        local textos = {
-          nome = c.cidade,
-          max = tostring(c.max) .. "°",
-          min = tostring(c.min) .. "°",
-        }
-        for campo, valor in pairs(textos) do
-          local trilha = slot[campo]
-          local it = item_no_bloco(tl, trilha, base)
-          if not it then
-            print(string.format("[B%d] %s: sem clipe '%s' na V%d", b_idx, c.cidade, campo, trilha))
-          elseif DRY_RUN then
-            print(string.format("[B%d][DRY_RUN] V%d %s -> %s", b_idx, trilha, campo, valor))
-          else
-            if not set_texto(it, valor) then
-              print(string.format("[B%d] V%d: TextPlus não encontrado (%s)", b_idx, trilha, campo))
-            end
-          end
-        end
-
-        for pan_nome, trilha in pairs(slot.icones) do
-          local ativar = (pan_nome == c.pan)
-          local it = item_no_bloco(tl, trilha, base)
-          if not it then
-            if pan_nome ~= "Chuvoso" then
-              print(string.format("[B%d] %s: sem ícone '%s' na V%d", b_idx, c.cidade, pan_nome, trilha))
-            end
-          elseif DRY_RUN then
-            print(string.format("[B%d][DRY_RUN] V%d %s -> %s", b_idx, trilha, pan_nome, ativar and "LIGA" or "desliga"))
-          else
-            it:SetClipEnabled(ativar)
-          end
-        end
-      end
-    end
-  end
-
-  print(DRY_RUN and "Concluído (DRY_RUN = true — nenhuma alteração aplicada)." or "Boletim TempoRN aplicado com sucesso na timeline.")
-end
-
-main()
-`;
-}
