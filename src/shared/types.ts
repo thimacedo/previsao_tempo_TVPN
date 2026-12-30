@@ -53,6 +53,10 @@ export interface ResolveTrackConfig {
     Ensolarado: number | string;
     Nublado: number | string;
   };
+  expectedProjectName: string;
+  expectedTimelineName: string;
+  maxCityNameChars: number;
+  autoSaveProject: boolean;
   slots: [ResolveSlotTracks, ResolveSlotTracks, ResolveSlotTracks];
 }
 
@@ -400,6 +404,10 @@ export const DEFAULT_TRACK_CONFIG: ResolveTrackConfig = {
     Ensolarado: 0,
     Nublado: 1,
   },
+  expectedProjectName: "PREVISÃO DO TEMPO - JUNHO",
+  expectedTimelineName: "PREVISÃO DO TEMPO_v02_work",
+  maxCityNameChars: 14,
+  autoSaveProject: true,
   slots: [
     { panorama: 2, nome: 3, temperaturas: 4 },
     { panorama: 5, nome: 6, temperaturas: 7 },
@@ -512,6 +520,29 @@ export function sanitizeTrackConfig(raw: unknown): ResolveTrackConfig {
     ...slots.flatMap((s) => [s.panorama, s.nome, s.temperaturas])
   );
 
+  const expectedProjectName =
+    typeof obj.expectedProjectName === "string"
+      ? obj.expectedProjectName.trim().slice(0, 120)
+      : DEFAULT_TRACK_CONFIG.expectedProjectName;
+
+  const expectedTimelineName =
+    typeof obj.expectedTimelineName === "string"
+      ? obj.expectedTimelineName.trim().slice(0, 120)
+      : DEFAULT_TRACK_CONFIG.expectedTimelineName;
+
+  const maxCityNameChars =
+    typeof obj.maxCityNameChars === "number" &&
+    Number.isInteger(obj.maxCityNameChars) &&
+    obj.maxCityNameChars >= 8 &&
+    obj.maxCityNameChars <= 40
+      ? obj.maxCityNameChars
+      : DEFAULT_TRACK_CONFIG.maxCityNameChars;
+
+  const autoSaveProject =
+    typeof obj.autoSaveProject === "boolean"
+      ? obj.autoSaveProject
+      : DEFAULT_TRACK_CONFIG.autoSaveProject;
+
   return {
     totalTracks: maxTrackUsed,
     baseTrack,
@@ -519,6 +550,10 @@ export function sanitizeTrackConfig(raw: unknown): ResolveTrackConfig {
     panoramaGeneratorName,
     panoramaParamName,
     panoramaValues,
+    expectedProjectName,
+    expectedTimelineName,
+    maxCityNameChars,
+    autoSaveProject,
     slots,
   };
 }
@@ -530,6 +565,29 @@ export function formatCombinedTemperatures(
   const maxStr = max !== null ? `${max}°` : "--°";
   const minStr = min !== null ? `${min}°` : "--°";
   return `${maxStr}\n${minStr}`;
+}
+
+export function formatCityCardName(name: string, maxChars = 14): string {
+  const clean = name.trim();
+  const limit = Math.max(8, Math.min(40, Math.trunc(maxChars)));
+  const charCount = (s: string) => Array.from(s).length;
+  if (charCount(clean) <= limit) return clean;
+
+  let best = clean;
+  let bestCost = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] !== " ") continue;
+    const a = clean.slice(0, i);
+    const b = clean.slice(i + 1);
+    if (!a || !b) continue;
+    let cost = Math.abs(charCount(a) - charCount(b));
+    if (/^d[aeo]s?\s/i.test(b)) cost += 5;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = `${a}\n${b}`;
+    }
+  }
+  return best;
 }
 
 // Official spelling aliases in Rio Grande do Norte (e.g., Assú <-> Açu, Boa Saúde <-> Januário Cicco)

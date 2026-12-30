@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   BRIDGE_SCHEMA_VERSION,
+  formatCityCardName,
   formatCombinedTemperatures,
   formatPrevisaoTxt,
   generateResolveLuaScript,
@@ -102,6 +103,7 @@ export function BridgeLuaView({
         cities: block.cities.map((c, idx) => ({
           slot: idx + 1,
           city: c.city,
+          cardName: formatCityCardName(c.city, trackConfig.maxCityNameChars),
           displayName: c.city + (c.hasFallback ? " *" : ""),
           max: c.max,
           min: c.min,
@@ -509,12 +511,14 @@ export function BridgeLuaView({
             </li>
 
             <li className="space-y-1 pt-2 border-t border-hairline">
-              <div className="font-semibold">Segurança & confirmação</div>
+              <div className="font-semibold">Segurança, nomes longos & salvamento</div>
               <p className="text-ink-muted">
-                Antes de gravar qualquer clipe, o script valida JSON, UTF-8, faixas e compatibilidade
-                dos <code className="font-mono text-ink">Text+</code> e{" "}
-                <code className="font-mono text-ink">{trackConfig.panoramaGeneratorName}</code>. Após
-                aplicar, lê cada campo de volta e só confirma sucesso quando 100% conferem.
+                Antes de gravar qualquer clipe, o script valida projeto/timeline da ilha, JSON,
+                UTF-8, faixas e compatibilidade dos <code className="font-mono text-ink">Text+</code>{" "}
+                e <code className="font-mono text-ink">{trackConfig.panoramaGeneratorName}</code>.
+                Nomes acima de {trackConfig.maxCityNameChars} caracteres quebram de forma balanceada
+                em duas linhas; após aplicar e conferir 100% dos campos, o projeto é salvo
+                automaticamente no DaVinci Resolve.
               </p>
             </li>
           </ol>

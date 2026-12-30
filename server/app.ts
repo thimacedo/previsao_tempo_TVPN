@@ -9,6 +9,7 @@ import {
   BRIDGE_SCHEMA_VERSION,
   DEFAULT_TRACK_CONFIG,
   computeBulletinStats,
+  formatCityCardName,
   formatCombinedTemperatures,
   formatJornalismoText,
   formatPrevisaoTxt,
@@ -464,6 +465,10 @@ export function createApiApp(): express.Express {
         cities: block.cities.map((c, idx) => ({
           slot: idx + 1,
           city: c.city,
+          cardName: formatCityCardName(
+            c.city,
+            publishedBulletin!.trackConfig.maxCityNameChars
+          ),
           displayName: c.city + (c.hasFallback ? " *" : ""),
           max: c.max,
           min: c.min,

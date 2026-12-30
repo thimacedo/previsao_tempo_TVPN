@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Cloud, RotateCcw, Sun } from "lucide-react";
 import {
   DEFAULT_TRACK_CONFIG,
+  formatCityCardName,
   formatCombinedTemperatures,
   type ForecastBlock,
   type ResolveSlotTracks,
@@ -120,7 +121,9 @@ export function ResolveTracksView({
         track: slot.nome,
         slotLabel,
         role: "Text+ · Nome da cidade",
-        action: city ? city.city : "--",
+        action: city
+          ? formatCityCardName(city.city, trackConfig.maxCityNameChars)
+          : "--",
         kind: "text",
       });
 
@@ -231,7 +234,9 @@ export function ResolveTracksView({
                           {row.action}
                         </span>
                       ) : row.kind === "text" ? (
-                        <span className="font-semibold text-ink">{row.action}</span>
+                        <span className="inline-block whitespace-pre text-right font-semibold leading-tight text-ink">
+                          {row.action}
+                        </span>
                       ) : (
                         <span className="text-ink-muted">{row.action}</span>
                       )}
@@ -348,6 +353,85 @@ export function ResolveTracksView({
                   />
                 </label>
               ))}
+            </div>
+          </div>
+
+          {/* Island safety lock, long city wrapping & auto-save */}
+          <div className="space-y-3 pb-3 border-b border-hairline">
+            <div className="text-xs font-semibold text-ink">
+              Trava da Ilha, Nomes Longos e Salvamento
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="block text-[11px] text-ink-muted mb-1">
+                  Projeto esperado (vazio = qualquer)
+                </span>
+                <input
+                  type="text"
+                  value={trackConfig.expectedProjectName}
+                  onChange={(e) =>
+                    onChangeTrackConfig({
+                      ...trackConfig,
+                      expectedProjectName: e.target.value.slice(0, 120),
+                    })
+                  }
+                  placeholder="PREVISÃO DO TEMPO - JUNHO"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-paper border border-hairline-strong rounded-md text-ink focus:outline-none focus:border-ink"
+                />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] text-ink-muted mb-1">
+                  Timeline esperada (vazio = qualquer)
+                </span>
+                <input
+                  type="text"
+                  value={trackConfig.expectedTimelineName}
+                  onChange={(e) =>
+                    onChangeTrackConfig({
+                      ...trackConfig,
+                      expectedTimelineName: e.target.value.slice(0, 120),
+                    })
+                  }
+                  placeholder="PREVISÃO DO TEMPO_v02_work"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-paper border border-hairline-strong rounded-md text-ink focus:outline-none focus:border-ink"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-ink">
+                <span className="text-[11px] text-ink-muted">
+                  Quebrar nome em 2 linhas acima de
+                </span>
+                <input
+                  type="number"
+                  min={8}
+                  max={40}
+                  value={trackConfig.maxCityNameChars}
+                  onChange={(e) => {
+                    const val = Number.parseInt(e.target.value, 10);
+                    if (!Number.isFinite(val) || val < 8 || val > 40) return;
+                    onChangeTrackConfig({ ...trackConfig, maxCityNameChars: val });
+                  }}
+                  className="w-14 px-2 py-1 text-xs font-mono tabular-nums text-right bg-paper border border-hairline-strong rounded-md text-ink focus:outline-none focus:border-ink"
+                />
+                <span className="text-[11px] text-ink-muted">caracteres</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={trackConfig.autoSaveProject}
+                  onChange={(e) =>
+                    onChangeTrackConfig({
+                      ...trackConfig,
+                      autoSaveProject: e.target.checked,
+                    })
+                  }
+                  className="accent-broadcast rounded-xs"
+                />
+                <span>Salvar projeto após verificar</span>
+              </label>
             </div>
           </div>
 

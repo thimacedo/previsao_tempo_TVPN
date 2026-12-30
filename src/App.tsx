@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from "firebase/auth";
 import { MessageSquareText, RefreshCw, X } from "lucide-react";
 import { BlockCard } from "./components/BlockCard";
 import { BridgeLuaView } from "./components/BridgeLuaView";
+import { ConverterView } from "./components/ConverterView";
 import { EditorialRulesView } from "./components/EditorialRulesView";
 import { EditorialSidebar } from "./components/EditorialSidebar";
 import { JornalismoView } from "./components/JornalismoView";
@@ -46,7 +47,7 @@ import {
   type SearchRunRecord,
 } from "./shared/types";
 
-type ActiveTab = "boletim" | "jornalismo" | "memoria" | "resolve" | "regras";
+type ActiveTab = "boletim" | "converter" | "jornalismo" | "memoria" | "resolve" | "regras";
 type ResolveSubTab = "bridge" | "trilhas";
 
 const STORAGE_BLOCKS_KEY = "temporn_blocks_v1";
@@ -947,37 +948,69 @@ export default function App() {
     [showToast]
   );
 
+  // Shared publisher for current or freshly converted blocks
+  const publishBulletinBlocks = useCallback(
+    async (targetBlocks: ForecastBlock[]) => {
+      setIsPublishing(true);
+      try {
+        const res = await fetch("/api/bridge/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ blocks: targetBlocks, trackConfig }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Erro ao publicar");
+        }
+        setPublished(data.published);
+        if (data.endpoints) setEndpoints(data.endpoints);
+        setHasUnpublishedChanges(false);
+        if (data.duplicate) {
+          showToast(
+            `Boletim idêntico já publicado (${data.published?.publicationId ?? "ativo"}).`
+          );
+        } else {
+          showToast(
+            `Boletim publicado na Bridge Lua (${data.published?.publicationId ?? "v2.0"}).`
+          );
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Erro ao publicar na bridge.");
+      } finally {
+        setIsPublishing(false);
+      }
+    },
+    [showToast, trackConfig]
+  );
+
   // Publish reviewed bulletin to the live JSON/TXT bridge endpoints
   const handlePublish = useCallback(async () => {
-    setIsPublishing(true);
-    try {
-      const res = await fetch("/api/bridge/publish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ blocks, trackConfig }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Erro ao publicar");
-      }
-      setPublished(data.published);
-      if (data.endpoints) setEndpoints(data.endpoints);
-      setHasUnpublishedChanges(false);
-      if (data.duplicate) {
-        showToast(
-          `Boletim idêntico já publicado (${data.published?.publicationId ?? "ativo"}).`
-        );
+    await publishBulletinBlocks(blocks);
+  }, [blocks, publishBulletinBlocks]);
+
+  // Direct conversion from pasted Jornalismo forecast message (no Climatempo lookup)
+  const handleConvertAndPublish = useCallback(
+    async (convertedBlocks: ForecastBlock[], publishNow: boolean) => {
+      setBlocks(convertedBlocks);
+      persistBlockNames(convertedBlocks);
+      setShowWhatsappImporter(false);
+      setHasUnpublishedChanges(true);
+
+      const currentDate = targetDateRef.current;
+      void recordSearchRun(convertedBlocks, currentDate.iso, currentDate.label, true);
+
+      if (publishNow) {
+        await publishBulletinBlocks(convertedBlocks);
       } else {
+        setActiveTab("boletim");
+        const cityCount = convertedBlocks.reduce((acc, b) => acc + b.cities.length, 0);
         showToast(
-          `Boletim publicado na Bridge Lua (${data.published?.publicationId ?? "v2.0"}).`
+          `${convertedBlocks.length} bloco(s) e ${cityCount} cidade(s) convertidos no Boletim.`
         );
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Erro ao publicar na bridge.");
-    } finally {
-      setIsPublishing(false);
-    }
-  }, [blocks, showToast, trackConfig]);
+    },
+    [persistBlockNames, publishBulletinBlocks, recordSearchRun, showToast]
+  );
 
   const handleDownloadTxt = useCallback(() => {
     const txt = formatPrevisaoTxt(blocks);
@@ -1020,6 +1053,7 @@ export default function App() {
             {(
               [
                 { id: "boletim", label: "Boletim" },
+                { id: "converter", label: "Converter" },
                 { id: "jornalismo", label: "Jornalismo" },
                 { id: "memoria", label: "Memória" },
                 { id: "resolve", label: "Resolve" },
@@ -1072,6 +1106,7 @@ export default function App() {
           {(
             [
               { id: "boletim", label: "Boletim" },
+              { id: "converter", label: "Converter" },
               { id: "jornalismo", label: "Jornalismo" },
               { id: "memoria", label: "Memória" },
               { id: "resolve", label: "Resolve" },
@@ -1228,6 +1263,25 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === "converter" && (
+          <ConverterView
+            editorialRules={editorialRules}
+            trackConfig={trackConfig}
+            targetDateIso={targetDate.iso || "amanha"}
+            targetDateLabel={targetDate.label}
+            published={published}
+            endpoints={endpoints}
+            copiedKey={copiedKey}
+            isPublishing={isPublishing}
+            onCopy={handleCopy}
+            onConvertAndPublish={handleConvertAndPublish}
+            onOpenBridgeTab={() => {
+              setResolveSubTab("bridge");
+              setActiveTab("resolve");
+            }}
+          />
         )}
 
         {activeTab === "jornalismo" && (
